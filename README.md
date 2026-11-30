@@ -16,6 +16,8 @@ directories, with no Agilent SDK or software dependency. Covers the
 modern `AcqData` MassHunter shape across Q-TOF (profile and centroid)
 and QQQ (MRM) acquisitions.
 
+If OpenARaw is useful to you, starring the repo helps other people find it.
+
 Documentation: [sigilweaver.app/openaraw/docs](https://sigilweaver.app/openaraw/docs)
 
 ## Known issues and gaps
