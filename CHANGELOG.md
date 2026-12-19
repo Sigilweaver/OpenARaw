@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Run-length profile blocks no longer need the bytes after the axis header
+  to be `00 ff 02 90`. Those bytes are `0x9000_0000 | PointCount`, so they
+  differ by scan size. Agilent G6530C files from MassHunter 10.1 (and
+  profile blocks on 11.0 and 12.0) failed on every profile block with a
+  misleading LZF error and now decode (#57). A run-length block whose header
+  word carries another point count than the scan is an error. Blocks that
+  hold only zeros are 20 bytes long on MassHunter 11.0 and decode as zero
+  intensities.
+
+### Deprecated
+
+- `raw::msprofile::RUN_LENGTH_MARKER`: use `RUN_LENGTH_TAG` and
+  `run_length_header_word`.
+
 ### Added
 
 - `CITATION.cff` identifies the Zenodo concept DOI (10.5281/zenodo.24585585),

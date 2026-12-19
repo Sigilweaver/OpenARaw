@@ -14,8 +14,9 @@
 //! - [`ProfileEncoding::Lzf`]: the whole layout above, with the intensities
 //!   as int32, is one raw LZF stream starting at byte 0.
 //! - [`ProfileEncoding::RunLength`]: the axis header is stored as is,
-//!   followed by [`RUN_LENGTH_MARKER`] and a run-length stream of
-//!   variable-width integers (see [`decode_run_length`]).
+//!   followed by a header word tagged [`RUN_LENGTH_TAG`] that carries the
+//!   point count, and a run-length stream of variable-width integers (see
+//!   [`decode_run_length`]).
 //!
 //! Point `i` sits at flight time `x0 + i * dx`, converted to m/z with the
 //! scan's [`TofCalibration`]. See `docs/format/04-msprofile.md`.
@@ -28,9 +29,30 @@ use byteorder::{ByteOrder, LittleEndian};
 /// Size of the `x0` / `dx` axis header.
 pub const AXIS_HEADER_SIZE: usize = 16;
 
-/// The 4 bytes after the axis header of a [`ProfileEncoding::RunLength`]
-/// block.
+/// Size of the run-length header word.
+const HEADER_WORD_SIZE: usize = 4;
+
+/// The high byte of the header word after the axis header of a
+/// [`ProfileEncoding::RunLength`] block. The low 24 bits of the word are the
+/// block's point count.
+pub const RUN_LENGTH_TAG: u8 = 0x90;
+
+/// The header word of a run-length block of 196,352 points.
+///
+/// Every block of the first corpus bundles (acquisition software 10.1,
+/// PXD044639) has that point count, so it looked like a fixed marker. The
+/// header word depends on the point count (see [`run_length_header_word`]),
+/// and nothing in the reader uses this constant.
+#[deprecated(note = "the header word encodes the point count, see `run_length_header_word`")]
 pub const RUN_LENGTH_MARKER: [u8; 4] = [0x00, 0xff, 0x02, 0x90];
+
+/// The header word of a run-length block of `point_count` points: the
+/// little-endian `u32` `(RUN_LENGTH_TAG << 24) | point_count`, where only the
+/// low 24 bits of `point_count` are kept.
+pub fn run_length_header_word(point_count: usize) -> [u8; 4] {
+    let word = (u32::from(RUN_LENGTH_TAG) << 24) | (point_count as u32 & 0x00ff_ffff);
+    word.to_le_bytes()
+}
 
 /// How a profile block stores its axis header and intensities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,20 +60,19 @@ pub const RUN_LENGTH_MARKER: [u8; 4] = [0x00, 0xff, 0x02, 0x90];
 pub enum ProfileEncoding {
     /// Raw LZF stream of the axis header and int32 intensities.
     Lzf,
-    /// Axis header as is, then [`RUN_LENGTH_MARKER`] and a run-length
-    /// stream (see [`decode_run_length`]).
+    /// Axis header as is, then the [`RUN_LENGTH_TAG`] header word and a
+    /// run-length stream (see [`decode_run_length`]).
     RunLength,
 }
 
 impl ProfileEncoding {
     /// The encoding of a profile block: [`ProfileEncoding::RunLength`] when
     /// the block starts with a valid axis header (positive flight time and
-    /// sampling period) followed by [`RUN_LENGTH_MARKER`],
-    /// [`ProfileEncoding::Lzf`] otherwise.
+    /// sampling period) followed by a header word whose high byte is
+    /// [`RUN_LENGTH_TAG`], [`ProfileEncoding::Lzf`] otherwise.
     pub fn detect(block: &[u8]) -> Self {
-        let marker_end = AXIS_HEADER_SIZE + RUN_LENGTH_MARKER.len();
-        if block.len() >= marker_end
-            && block[AXIS_HEADER_SIZE..marker_end] == RUN_LENGTH_MARKER
+        if block.len() >= AXIS_HEADER_SIZE + HEADER_WORD_SIZE
+            && block[AXIS_HEADER_SIZE + HEADER_WORD_SIZE - 1] == RUN_LENGTH_TAG
             && ProfileAxis::from_bytes(&block[..AXIS_HEADER_SIZE]).is_ok_and(|a| a.x0 > 0.0)
         {
             ProfileEncoding::RunLength
@@ -160,9 +181,11 @@ pub fn decode_profile_block(
 ///
 /// | Bytes | Field |
 /// |-------|-------|
-/// | 0-3   | [`RUN_LENGTH_MARKER`] |
+/// | 0-3   | header word: [`RUN_LENGTH_TAG`] in the high byte, `point_count` in the low 24 bits |
 /// | 4-7   | int32: minus the index of the first encoded point |
 /// | 8-    | integers of the current width, starting at 4 bytes |
+///
+/// A block with no encoded points (all zero) ends after the header word.
 ///
 /// Each integer `v` of the stream is read at the current width (1, 2, 4
 /// or 8 bytes, signed):
@@ -174,6 +197,7 @@ pub fn decode_profile_block(
 /// Points the stream does not set are zero. The stream ends with the
 /// block. Returns `point_count` intensities; a stream that is truncated,
 /// starts before point 0 or runs past `point_count` is an error, as is a
+/// header word that does not carry [`RUN_LENGTH_TAG`] and `point_count`, or a
 /// `point_count` whose int32 layout would exceed the LZF output cap.
 pub fn decode_run_length(stream: &[u8], point_count: usize) -> crate::Result<Vec<i64>> {
     const HEADER: usize = 8;
@@ -184,9 +208,29 @@ pub fn decode_run_length(stream: &[u8], point_count: usize) -> crate::Result<Vec
             "run-length profile block of {point_count} points exceeds the size cap"
         )));
     }
-    if stream.len() < HEADER || stream[..RUN_LENGTH_MARKER.len()] != RUN_LENGTH_MARKER {
+    if stream.len() < HEADER_WORD_SIZE {
         return Err(crate::Error::Parse(
-            "run-length profile stream has no marker".into(),
+            "run-length profile stream is shorter than its header word".into(),
+        ));
+    }
+    let word = LittleEndian::read_u32(&stream[..HEADER_WORD_SIZE]);
+    if (word >> 24) as u8 != RUN_LENGTH_TAG {
+        return Err(crate::Error::Parse(format!(
+            "run-length profile header word {word:#010x} does not carry tag {RUN_LENGTH_TAG:#04x}"
+        )));
+    }
+    if word & 0x00ff_ffff != point_count as u32 & 0x00ff_ffff {
+        return Err(crate::Error::Parse(format!(
+            "run-length profile header word {word:#010x} does not match {point_count} points"
+        )));
+    }
+    if stream.len() == HEADER_WORD_SIZE {
+        // No first-point field: every point is zero.
+        return Ok(vec![0i64; point_count]);
+    }
+    if stream.len() < HEADER {
+        return Err(crate::Error::Parse(
+            "run-length profile stream truncated in its header".into(),
         ));
     }
     let first = -i64::from(LittleEndian::read_i32(&stream[4..8]));
@@ -350,13 +394,19 @@ mod tests {
         assert!(err.to_string().contains("invalid profile axis"));
     }
 
-    /// Run-length block: axis header, marker, first point, then the
+    /// Run-length block: axis header, header word, first point, then the
     /// stream (see `decode_run_length`).
-    fn run_length_block(x0: f64, dx: f64, first: i32, stream: &[u8]) -> Vec<u8> {
+    fn run_length_block(
+        x0: f64,
+        dx: f64,
+        point_count: usize,
+        first: i32,
+        stream: &[u8],
+    ) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(&x0.to_le_bytes());
         out.extend_from_slice(&dx.to_le_bytes());
-        out.extend_from_slice(&RUN_LENGTH_MARKER);
+        out.extend_from_slice(&run_length_header_word(point_count));
         out.extend_from_slice(&(-first).to_le_bytes());
         out.extend_from_slice(stream);
         out
@@ -369,7 +419,7 @@ mod tests {
         let block = [
             0x00, 0x00, 0x00, 0x00, 0x00, 0xd2, 0xd4, 0x40, // x0 = 21320.0
             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe0, 0x3f, // dx = 0.5
-            0x00, 0xff, 0x02, 0x90, // marker
+            0x00, 0xff, 0x02, 0x90, // header word: 196,352 points
             0x18, 0xbe, 0xff, 0xff, // first point 16872
             0xff, 0xff, 0xff, 0xff, // skip 0, width 1
             0x04, 0xdf, 0x06, 0xef, 0x01, 0x16, 0x19, // 1-byte values and skips
@@ -385,10 +435,10 @@ mod tests {
                 dx: 0.5
             }
         );
-        let v = decode_run_length(&block[AXIS_HEADER_SIZE..], 16_900).unwrap();
+        let v = decode_run_length(&block[AXIS_HEADER_SIZE..], 196_352).unwrap();
         // 0x04 at 16872; 0xdf = -33 skips 8; 0x06; 0xef = -17 skips 4;
         // 0x01, 0x16, 0x19; 0xfe = -2 width 2; 131; -1 width 1; 0x4e.
-        let mut expected = vec![0i64; 16_900];
+        let mut expected = vec![0i64; 196_352];
         expected[16_872] = 4;
         expected[16_881] = 6;
         expected[16_886] = 1;
@@ -410,7 +460,7 @@ mod tests {
         stream.extend_from_slice(&5_000_000_000i64.to_le_bytes());
         stream.extend_from_slice(&(!(1i64 << 2)).to_le_bytes()); // skip 1, width 1
         stream.push(7);
-        let block = run_length_block(1000.0, 0.5, 1, &stream);
+        let block = run_length_block(1000.0, 0.5, 10, 1, &stream);
         let v = decode_run_length(&block[AXIS_HEADER_SIZE..], 10).unwrap();
         assert_eq!(v, vec![0, 300, 70_000, 0, 0, 5_000_000_000, 0, 7, 0, 0]);
     }
@@ -419,7 +469,7 @@ mod tests {
     fn decodes_run_length_block_on_calibrated_axis() {
         let cal = calibration();
         // width 1 at point 0: 3, skip 1, 9.
-        let block = run_length_block(30000.0, 0.5, 0, &[0xff, 0xff, 0xff, 0xff, 3, 0xfb, 9]);
+        let block = run_length_block(30000.0, 0.5, 4, 0, &[0xff, 0xff, 0xff, 0xff, 3, 0xfb, 9]);
         let spectrum = decode_profile_block(&block, &params(4, Some(16 + 16)), &cal).unwrap();
         assert_eq!(spectrum.intensity, vec![3.0, 0.0, 9.0, 0.0]);
         for (i, mz) in spectrum.mz.iter().enumerate() {
@@ -430,7 +480,7 @@ mod tests {
     #[test]
     fn run_length_errors() {
         let decode = |first: i32, stream: &[u8], n: usize| {
-            let block = run_length_block(1000.0, 0.5, first, stream);
+            let block = run_length_block(1000.0, 0.5, n, first, stream);
             decode_run_length(&block[AXIS_HEADER_SIZE..], n)
         };
         // Value past the last point.
@@ -442,8 +492,14 @@ mod tests {
         assert!(decode(-1, &[], 2).is_err());
         // Truncated 4-byte value.
         assert!(decode(0, &[1, 0], 2).is_err());
-        // Missing marker.
+        // Missing tag.
         assert!(decode_run_length(&[0u8; 8], 2).is_err());
+        // Header word of another point count.
+        let other = run_length_block(1000.0, 0.5, 3, 0, &[0xff, 0xff, 0xff, 0xff, 1]);
+        assert!(decode_run_length(&other[AXIS_HEADER_SIZE..], 2).is_err());
+        // Header word cut short, or cut inside the first-point field.
+        assert!(decode_run_length(&[0x02, 0x00, 0x00], 2).is_err());
+        assert!(decode_run_length(&[0x02, 0x00, 0x00, 0x90, 0x00], 2).is_err());
         // Point count beyond the size cap.
         assert!(decode(0, &[], usize::MAX).is_err());
         // Ending exactly at the last point is fine.
@@ -451,6 +507,74 @@ mod tests {
             decode(0, &[0xff, 0xff, 0xff, 0xff, 1, 2], 2).unwrap(),
             vec![1, 2]
         );
+    }
+
+    /// Header words seen on other instruments and software versions: the
+    /// bytes after the axis header are `0x9000_0000 | PointCount`, so only
+    /// the high byte is fixed.
+    #[test]
+    fn header_word_carries_the_point_count() {
+        // (point count, header word bytes) as seen across MassHunter 10.1,
+        // 11.0 and 12.0 bundles.
+        for (count, word) in [
+            (196_352, [0x00, 0xff, 0x02, 0x90]),
+            (155_392, [0x00, 0x5f, 0x02, 0x90]),
+            (0x02_5dc0, [0xc0, 0x5d, 0x02, 0x90]),
+            (0x03_9520, [0x20, 0x95, 0x03, 0x90]),
+        ] {
+            assert_eq!(run_length_header_word(count), word);
+            let mut block = Vec::new();
+            block.extend_from_slice(&21320.0f64.to_le_bytes());
+            block.extend_from_slice(&0.5f64.to_le_bytes());
+            block.extend_from_slice(&word);
+            block.extend_from_slice(&0i32.to_le_bytes());
+            block.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 5]);
+            assert_eq!(ProfileEncoding::detect(&block), ProfileEncoding::RunLength);
+            let v = decode_run_length(&block[AXIS_HEADER_SIZE..], count).unwrap();
+            assert_eq!(v[0], 5);
+        }
+    }
+
+    /// The G6530C block of OpenARaw#57: 155,392 points, header word
+    /// `00 5f 02 90`, first point 6.
+    #[test]
+    fn g6530c_block_decodes() {
+        let cal = calibration();
+        let mut block = Vec::new();
+        block.extend_from_slice(&18368.0f64.to_le_bytes());
+        block.extend_from_slice(&0.5f64.to_le_bytes());
+        block.extend_from_slice(&[0x00, 0x5f, 0x02, 0x90]);
+        block.extend_from_slice(&[0xfa, 0xff, 0xff, 0xff]); // first point 6
+        block.extend_from_slice(&[0xfe, 0xff, 0xff, 0xff]); // skip 0, width 2
+        block.extend_from_slice(&[0xb9, 0x0f, 0xed, 0x12]);
+        let spectrum =
+            decode_profile_block(&block, &params(155_392, Some(16 + 155_392 * 4)), &cal).unwrap();
+        assert_eq!(spectrum.intensity[6], 0x0fb9 as f32);
+        assert_eq!(spectrum.intensity[7], 0x12ed as f32);
+        assert_eq!(spectrum.intensity.len(), 155_392);
+    }
+
+    /// An all-zero block of MassHunter 11.0 is the axis header and the
+    /// header word, with no first-point field.
+    #[test]
+    fn all_zero_run_length_block_has_no_first_point() {
+        let mut block = Vec::new();
+        block.extend_from_slice(&21320.0f64.to_le_bytes());
+        block.extend_from_slice(&0.5f64.to_le_bytes());
+        block.extend_from_slice(&[0x40, 0x00, 0x03, 0x90]);
+        assert_eq!(block.len(), 20);
+        assert_eq!(ProfileEncoding::detect(&block), ProfileEncoding::RunLength);
+        // A point count that disagrees with the header word is an error.
+        assert!(decode_profile_block(&block, &params(100, Some(416)), &calibration()).is_err());
+        let count = 0x03_0040;
+        let spectrum = decode_profile_block(
+            &block,
+            &params(count as u32, Some(16 + count as u32 * 4)),
+            &calibration(),
+        )
+        .unwrap();
+        assert_eq!(spectrum.intensity.len(), count);
+        assert!(spectrum.intensity.iter().all(|&v| v == 0.0));
     }
 
     #[test]
