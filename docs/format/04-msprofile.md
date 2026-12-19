@@ -41,7 +41,7 @@ Little-endian throughout:
 |-------|-------|------|
 | 0-7   | `x0` | f64 |
 | 8-15  | `dx` | f64 |
-| 16-19 | marker `00 ff 02 90` | bytes |
+| 16-19 | header word: `0x9000_0000 \| PointCount` | uint32 |
 | 20-23 | minus the index of the first encoded point | int32 |
 | 24-   | stream | signed integers of varying width |
 
@@ -54,7 +54,9 @@ Points the stream does not reach are zero, including those before the first enco
 
 A run of zeros and a change of width share one negative integer. The first integer of the stream sets the width of the first values; in the corpus it is `-1` (1-byte values) in 189,405 blocks and `-2` (2-byte values) in 3,098.
 
-The reader detects this encoding by the marker at bytes 16-19 following a valid axis header (`x0 > 0`, `dx > 0`, both finite); any other block is decoded as LZF.
+The high byte of the header word (byte 19) is `0x90` in every run-length block and its low 24 bits are the scan's `PointCount`. Bytes 16-18 therefore vary by scan: `00 ff 02` for 196,352 points, `00 5f 02` for 155,392. A block with no non-zero point is only 20 bytes long: the axis header and the header word, with no bytes 20-23 and no stream.
+
+The reader detects this encoding by byte 19 being `0x90` after a valid axis header (`x0 > 0`, `dx > 0`, both finite); any other block is decoded as LZF. A run-length block whose header word carries another point count than the scan's is an error.
 
 ## Evidence
 
@@ -72,7 +74,7 @@ Corpus check (`qtof_calibration_check` example): every profile block in the 26 L
 
 ```
 00 00 00 00 00 d2 d4 40  00 00 00 00 00 00 e0 3f   x0 = 21320.0, dx = 0.5
-00 ff 02 90                                        marker
+00 ff 02 90                                        header word: 0x9002ff00, 196,352 points
 18 be ff ff                                        -16872: first point 16872
 ff ff ff ff                                        -1: skip 0, width 1
 04 df 06 ef 01 16 19 fe 83 00 ff ff 4e ...
@@ -80,9 +82,11 @@ ff ff ff ff                                        -1: skip 0, width 1
 
 From point 16872: `04` is 4; `df` (-33, `u = 32`) skips 8 points; `06` is 6; `ef` (-17) skips 4; `01 16 19` are 1, 22, 25; `fe` (-2, `u = 1`) switches to 2-byte values without a skip; `83 00` is 131; `ff ff` (-1) switches back to 1-byte values; `4e` is 78. A unit test in `crates/openaraw/src/raw/msprofile.rs` decodes this prefix.
 
-Corpus check (`tests/profile_run_length.rs`): all 192,503 blocks in the 13 PXD044639 bundles (G6550B, `AcqSoftwareVersion` "6200 series TOF/6500 series Q-TOF 10.1 (48.0)") decode. For every scan the decoded intensities sum exactly to the stored `TIC`, their maximum equals `BasePeakValue` exactly, and a point holding that maximum, converted with the `DefaultMassCal.xml` calibration, is within 0.0002 ppm of `BasePeakMZ`. 1-, 2- and 4-byte values occur; 8-byte values do not. Bytes 16-19 are `00 ff 02 90` in every block.
+Corpus check (`tests/profile_run_length.rs`): all 192,503 blocks in the 13 PXD044639 bundles (G6550B, `AcqSoftwareVersion` "6200 series TOF/6500 series Q-TOF 10.1 (48.0)") decode. For every scan the decoded intensities sum exactly to the stored `TIC`, their maximum equals `BasePeakValue` exactly, and a point holding that maximum, converted with the `DefaultMassCal.xml` calibration, is within 0.0002 ppm of `BasePeakMZ`. 1-, 2- and 4-byte values occur; 8-byte values do not. Bytes 16-19 are `00 ff 02 90` in every block because every scan has 196,352 points.
+
+Other public bundles: bytes 16-19 equal `0x9000_0000 | PointCount` in every run-length block on MassHunter 10.1 (a G6530C with 155,392 points, OpenARaw#57), 11.0 and 12.0; 20-byte all-zero blocks occur on 11.0.
 
 ## Unresolved
 
-- The meaning of the run-length marker bytes (`00 ff 02 90`); they are constant across the corpus and are only used to detect the encoding.
+- Whether the tag is the whole high byte (`0x90`) or its high nibble (`0x9`) with a 28-bit point count; they cannot be told apart below 2^24 points, and the reader compares only the low 24 bits.
 - 8-byte values (`u & 3 = 3`) follow from the 2-bit width code but are not observed in the corpus.
