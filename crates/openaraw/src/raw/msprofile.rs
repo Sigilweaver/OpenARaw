@@ -42,8 +42,8 @@ pub const RUN_LENGTH_TAG: u8 = 0x90;
 /// Every block of the first corpus bundles (acquisition software 10.1,
 /// PXD044639) has that point count, so it looked like a fixed marker. The
 /// header word depends on the point count (see [`run_length_header_word`]),
-/// and nothing in the reader uses this constant.
-#[deprecated(note = "the header word encodes the point count, see `run_length_header_word`")]
+/// and nothing in the reader uses this constant. Use [`RUN_LENGTH_TAG`] and
+/// [`run_length_header_word`] instead.
 pub const RUN_LENGTH_MARKER: [u8; 4] = [0x00, 0xff, 0x02, 0x90];
 
 /// The header word of a run-length block of `point_count` points: the

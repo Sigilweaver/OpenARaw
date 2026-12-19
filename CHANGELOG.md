@@ -10,7 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `raw::msprofile::RUN_LENGTH_TAG` and `run_length_header_word`: the header
-  word of a run-length profile block.
+  word of a run-length profile block. `RUN_LENGTH_MARKER` stays but only
+  matches blocks of 196,352 points; nothing in the reader uses it.
+- `CITATION.cff` identifies the Zenodo concept DOI (10.5281/zenodo.24585585),
+  which resolves to the latest archived version, and the README carries a DOI
+  badge for it.
 
 ### Fixed
 
@@ -22,17 +26,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   word carries another point count than the scan is an error. Blocks that
   hold only zeros are 20 bytes long on MassHunter 11.0 and decode as zero
   intensities.
-
-### Deprecated
-
-- `raw::msprofile::RUN_LENGTH_MARKER`: use `RUN_LENGTH_TAG` and
-  `run_length_header_word`.
-
-### Added
-
-- `CITATION.cff` identifies the Zenodo concept DOI (10.5281/zenodo.24585585),
-  which resolves to the latest archived version, and the README carries a DOI
-  badge for it.
 
 ## [2.0.0] - 2026-11-27
 
