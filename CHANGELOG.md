@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `raw::msprofile::RUN_LENGTH_TAG` and `run_length_header_word`: the header
+  word of a run-length profile block.
+
 ### Fixed
 
 - Run-length profile blocks no longer need the bytes after the axis header
