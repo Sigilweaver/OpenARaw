@@ -653,7 +653,7 @@ impl Reader {
         if empty {
             // Some records store a total for a scan with no peaks. It is the
             // instrument's own measurement: there are no peaks to sum.
-            if rec.tic.is_some_and(|tic| tic != 0.0) {
+            if rec.tic.is_some_and(|tic| tic > 0.0) {
                 spectrum = spectrum.with_summary_basis(SummaryBasis::Instrument);
             }
             spectrum = spectrum.with_warning(Warning::new(
@@ -1118,6 +1118,8 @@ mod tests {
             spectrum.extra.get("openaraw.reported_low_mz"),
             Some(&"100".to_string())
         );
+        // A stored total of 0 agrees with having no peaks: nothing to mark.
+        assert_eq!(spectrum.summary_basis, None);
         assert!(spectrum
             .warnings
             .iter()

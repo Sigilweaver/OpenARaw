@@ -31,6 +31,16 @@ fn test_qtof_conformance() {
     let mut reader = Reader::open(&path).expect("Failed to open QTOF bundle");
     let n = assert_source_invariants(&mut reader).expect("conformance");
     assert!(n > 0, "expected at least one spectrum");
+    // Totals on spectra with peaks must stay compared with those peaks.
+    let mut with_peaks = 0usize;
+    for spectrum in reader.iter_spectra() {
+        let spectrum = spectrum.expect("read spectrum");
+        if !spectrum.mz.is_empty() {
+            with_peaks += 1;
+            assert_eq!(spectrum.summary_basis, None, "{}", spectrum.native_id);
+        }
+    }
+    assert!(with_peaks > 0, "expected spectra with peaks");
 }
 
 /// The reader with a placeholder `target_mz` on every MS2 spectrum that has
