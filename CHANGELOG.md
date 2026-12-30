@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Python: `reported_base_peak_mz` and `reported_base_peak_intensity` are
+  `None` on a spectrum with no peaks, as in OpenMassSpec, instead of the 0.0
+  the scan record stores. The stored values stay in `extra` as
+  `openaraw.reported_base_peak_mz` and `openaraw.reported_base_peak_intensity`
+  (#55).
+- A spectrum with no peaks whose scan record stores a total is marked as
+  carrying the instrument's own measurement (`summary_basis`). The total is
+  unchanged. The conformance harness and `vendor2mzml validate` no longer fail
+  such files for that difference.
 - Run-length profile blocks no longer need the bytes after the axis header
   to be `00 ff 02 90`. Those bytes are `0x9000_0000 | PointCount`, so they
   differ by scan size. Agilent G6530C files from MassHunter 10.1 (and

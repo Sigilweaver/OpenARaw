@@ -79,7 +79,7 @@ def test_qtof_ms2_record_keys():
 
 
 def test_empty_spectrum_reported_values():
-    """An empty spectrum declares no base peak or range; the record's values stay readable."""
+    """An empty spectrum has no base peak or range; the record's values stay in extra."""
     path = _bundle("OPENARAW_TEST_BUNDLE", "corpus/180814-Sample19.d")
     reader = openaraw.RawReader(str(path))
     empty = [
@@ -94,15 +94,13 @@ def test_empty_spectrum_reported_values():
     assert spectrum.base_peak_intensity is None
     assert spectrum.low_mz is None
     assert spectrum.high_mz is None
-    # What the scan record reported, unchanged from 1.0.0.
+    # Matching openmassspec: no peaks, so no reported base peak either.
+    assert spectrum.reported_base_peak_mz is None
+    assert spectrum.reported_base_peak_intensity is None
+    # The fixture's empty MS1 records store a base peak of 0 and no range.
     extra = spectrum.extra
-    assert spectrum.reported_base_peak_mz == float(extra["openaraw.reported_base_peak_mz"])
-    assert spectrum.reported_base_peak_intensity == float(
-        extra["openaraw.reported_base_peak_intensity"]
-    )
-    # The fixture's empty MS1 records report a base peak of 0 and no range.
-    assert spectrum.reported_base_peak_mz == 0.0
-    assert spectrum.reported_base_peak_intensity == 0.0
+    assert float(extra["openaraw.reported_base_peak_mz"]) == 0.0
+    assert float(extra["openaraw.reported_base_peak_intensity"]) == 0.0
     assert "openaraw.reported_low_mz" not in extra
 
 

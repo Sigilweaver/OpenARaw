@@ -2,8 +2,8 @@
 
 use openmassspec_core::{
     Analyzer, Check, ChromatogramIter, ChromatogramRecord, CvTerm, Error, PrecursorInfo,
-    RecordProblem, RunMetadata, ScanMode, SpectrumIter, SpectrumRecord, SpectrumSource, Warning,
-    WarningKind,
+    RecordProblem, RunMetadata, ScanMode, SpectrumIter, SpectrumRecord, SpectrumSource,
+    SummaryBasis, Warning, WarningKind,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -651,6 +651,11 @@ impl Reader {
                 .with_peaks(mz, intensity)
                 .with_extra_map(extra);
         if empty {
+            // Some records store a total for a scan with no peaks. It is the
+            // instrument's own measurement: there are no peaks to sum.
+            if rec.tic.is_some_and(|tic| tic != 0.0) {
+                spectrum = spectrum.with_summary_basis(SummaryBasis::Instrument);
+            }
             spectrum = spectrum.with_warning(Warning::new(
                 WarningKind::EmptySpectrum,
                 "the scan record holds no peaks",
@@ -1051,6 +1056,7 @@ mod tests {
             Some(&"1000".to_string())
         );
         assert_eq!(spectrum.total_ion_current, Some(2.5e7));
+        assert_eq!(spectrum.summary_basis, Some(SummaryBasis::Instrument));
         assert_eq!(
             spectrum.extra.get("openaraw.calibration_id"),
             Some(&"1".to_string())
