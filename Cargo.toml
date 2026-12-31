@@ -16,7 +16,7 @@ categories = ["parser-implementations", "science"]
 
 [workspace.dependencies]
 openaraw = { path = "crates/openaraw" }
-openmassspec-core = "4.0.0"
+openmassspec-core = "4.1.0"
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
 thiserror = "2"
 
